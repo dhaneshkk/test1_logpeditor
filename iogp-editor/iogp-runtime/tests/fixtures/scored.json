@@ -1,0 +1,36 @@
+{
+  "schema": "vg360-scored/v1",
+  "questions": [
+    {
+      "id": "harness",
+      "relation": "wear",
+      "class": "harness",
+      "present": "harness",
+      "absent": "no_harness",
+      "abstain": ["unknown"],
+      "min_confidence_bp": 5000,
+      "hold_seconds": 1.0,
+      "on_abstain": "suppress",
+      "default_tau_bp": 6000
+    },
+    {
+      "id": "phone",
+      "relation": "use",
+      "class": "phone",
+      "present": "phone_in_hand",
+      "absent": "no_phone",
+      "abstain": ["unknown"],
+      "min_confidence_bp": 5000,
+      "hold_seconds": 0.5,
+      "on_abstain": "suppress",
+      "default_tau_bp": 7000
+    }
+  ],
+  "bindings": [
+    { "rule": "LSR9", "question": "harness" },
+    { "rule": "NAMED", "question": "harness", "tau_bp": 9000 },
+    { "rule": "CAMERA", "question": "harness" },
+    { "rule": "PHONE", "question": "phone" },
+    { "rule": "LSR3", "question": "phone" }
+  ]
+}
