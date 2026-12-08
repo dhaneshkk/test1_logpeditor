@@ -2,6 +2,7 @@
 target/
 *.class
 iogp-editor/iogp-runtime/examples/c/demo
+iogp-editor/iogp-runtime/examples/c/scored_demo
 # local runtime state of the editor (rule store, audit log, compile attempts, users)
 iogp_rules.json
 iogp_rules.json.tmp

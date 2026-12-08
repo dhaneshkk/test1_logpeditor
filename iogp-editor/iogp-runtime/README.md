@@ -56,9 +56,32 @@ int n = iogp_frame_end(e);
 for (int i = 0; i < n; i++) { iogp_event ev; iogp_event_get(e, i, &ev); }
 ```
 
-`examples/c/build_and_run.sh` builds and runs `examples/c/demo.c`. Every entry point catches
-panics and rejects NULL or invalid arguments with -1 or NULL, and `iogp_last_error` explains why.
-Use one engine per camera stream.
+`examples/c/build_and_run.sh` builds and runs `examples/c/demo.c` and `examples/c/scored_demo.c`.
+Every entry point catches panics and rejects NULL or invalid arguments with -1 or NULL, and
+`iogp_last_error` explains why. Use one engine per camera stream.
+
+`iogp_event_json(e, i)` returns event `i` of the last frame as a `vg360-event/v1` record, for
+either kind of engine.
+
+Classifier answers go through the scored-choice bridge (next section) with two extra calls per
+frame:
+
+```c
+iogp_engine *e = iogp_engine_new_scored(config_json_text, scored_json_text, &err);
+iogp_frame_begin(e, t, "CAM-03");
+iogp_frame_object(e, "7", IOGP_CLASS, "person", NULL);      /* persons become subjects */
+const char *ch[] = {"harness", "no_harness", "unknown"};  double p[] = {0.18, 0.79, 0.03};
+iogp_scored_answer(e, "7", "harness", ch, p, 3, "ppc-v3");  /* or iogp_scored_answers_json */
+int n = iogp_frame_end(e);                                   /* answers applied here */
+for (int i = 0; i < n; i++) publish(iogp_event_json(e, i));  /* includes the evidence */
+```
+
+* `iogp_step_json` on a scored engine also accepts `"scores"` and `"subjects"` keys in the frame.
+* `iogp_scored_set_tau`, `iogp_scored_load_thresholds`, `iogp_scored_thresholds_json` and
+  `iogp_scored_tune_json` manage the per-rule thresholds.
+* `iogp_scored_issue_count` and `iogp_scored_issues_json` report rejected answers.
+* `tests/ffi.rs` checks that the zero-copy path, the JSON path and the Rust bridge produce
+  byte-identical event records over 3,000 frames.
 
 ## Scored-choice evidence (`scored` module)
 
@@ -113,7 +136,7 @@ let tuned = bridge.tune("LSR9", "harness", &labelled)?;  bridge.apply_tuned(&[tu
 answers, binding errors, a brute-force check of the tuner against `judge` over all 10 002
 thresholds, and fast-vs-reference agreement with the bridge in the loop (6,000 frames, 477
 events). `examples/scored.rs` prints an event record and tuned thresholds and times the bridge:
-about 2 µs per worker per frame with five bound rules. The C ABI does not expose the bridge yet.
+about 2 µs per worker per frame with five bound rules. The C ABI exposes the bridge too (see C / C++).
 
 ## Correctness
 
