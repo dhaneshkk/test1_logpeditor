@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub mod fast;
 pub mod ffi;
 pub mod reference;
+pub mod scored;
 
 pub use fast::Engine;
 pub use reference::{AlertEvent, AlertMachine, Frame, Object, Timer, EPS};
