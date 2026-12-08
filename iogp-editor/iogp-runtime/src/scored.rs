@@ -365,15 +365,10 @@ impl Bridge {
     /// The alert record for an engine event, assembled by code: engine fields and proof, plus the
     /// scored evidence behind it. `id` is a deterministic FNV-1a hash, so replays reproduce it.
     pub fn event_record(&self, ev: &AlertEvent, camera: Option<&str>, rules_revision: Option<&str>) -> EventRecord {
-        let id = fnv1a(&[ev.rule.as_bytes(), ev.subject.as_bytes(), camera.unwrap_or("").as_bytes(), &ev.t.to_bits().to_le_bytes(), ev.kind.as_bytes()]);
-        EventRecord {
-            schema: EVENT_SCHEMA, id: format!("{id:016x}"), kind: ev.kind.clone(), rule: ev.rule.clone(), alert: ev.alert.clone(), lsr: ev.lsr,
-            severity: ev.severity.clone(), subject: ev.subject.clone(), camera: camera.map(str::to_string), t: ev.t, proof: ev.proof.clone(),
-            evidence: self.evidence_for(&ev.rule, &ev.subject).into_iter().cloned().collect(), rules_revision: rules_revision.map(str::to_string),
-        }
+        event_record(ev, camera, rules_revision, self.evidence_for(&ev.rule, &ev.subject).into_iter().cloned().collect())
     }
     pub fn event_json(&self, ev: &AlertEvent, camera: Option<&str>, rules_revision: Option<&str>) -> String {
-        serde_json::to_string(&self.event_record(ev, camera, rules_revision)).unwrap_or_else(|e| format!("{{\"schema\":\"{EVENT_SCHEMA}\",\"error\":\"{e}\"}}"))
+        record_json(&self.event_record(ev, camera, rules_revision))
     }
 
     // ── thresholds ──────────────────────────────────────────────────────────────────────
@@ -512,6 +507,21 @@ pub struct EventRecord {
     pub proof: Vec<String>,
     pub evidence: Vec<Evidence>,
     pub rules_revision: Option<String>,
+}
+
+/// `vg360-event/v1` record for an engine event with the given scored evidence (empty for engines
+/// without a bridge). `id` is a deterministic FNV-1a hash of (rule, subject, camera, t, kind).
+pub fn event_record(ev: &AlertEvent, camera: Option<&str>, rules_revision: Option<&str>, evidence: Vec<Evidence>) -> EventRecord {
+    let id = fnv1a(&[ev.rule.as_bytes(), ev.subject.as_bytes(), camera.unwrap_or("").as_bytes(), &ev.t.to_bits().to_le_bytes(), ev.kind.as_bytes()]);
+    EventRecord {
+        schema: EVENT_SCHEMA, id: format!("{id:016x}"), kind: ev.kind.clone(), rule: ev.rule.clone(), alert: ev.alert.clone(), lsr: ev.lsr,
+        severity: ev.severity.clone(), subject: ev.subject.clone(), camera: camera.map(str::to_string), t: ev.t, proof: ev.proof.clone(),
+        evidence, rules_revision: rules_revision.map(str::to_string),
+    }
+}
+
+pub fn record_json(r: &EventRecord) -> String {
+    serde_json::to_string(r).unwrap_or_else(|e| format!("{{\"schema\":\"{EVENT_SCHEMA}\",\"error\":\"{e}\"}}"))
 }
 
 fn fnv1a(parts: &[&[u8]]) -> u64 {
