@@ -15,7 +15,7 @@ pub fn rule_json(r: &Rule) -> Value {
         "paraphrase": r.paraphrase,
         "readback": r.readback,
         "lsr": {"id": r.alert.lsr, "name": r.alert.rule},
-        "alert": {"type": r.alert.noun, "severity": r.alert.severity, "subject": r.alert.subject},
+        "alert": {"type": r.alert.noun, "severity": r.alert.severity, "subject": r.alert.subject, "respond_within_seconds": r.alert.respond_within},
         "entities": r.entities,
         "conditions": r.conditions,
         "requires": requires(r),

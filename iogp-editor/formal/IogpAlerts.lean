@@ -38,6 +38,11 @@
       runtime timer's "held for at least D".
   §11 yappu_ref.rs (Rust port of Python's random.Random for the yappu-fsm parity scenario):
       random() < 1 (53-bit numerator bound) and choice's rejection sampler returns an index < n.
+  §12 Timing conflicts (timing.rs, fret.rs): the engine can answer an absence rule within N exactly
+      when N covers the grace period, whatever the rule's duration (so the FRET export may shorten
+      durations); rules about many workers can be met exactly when the rule about one worker can (so
+      FRET can check one generic worker); two severities for one alert exclude each other, and rules
+      that need and forbid the same observation never fire together.
 -/
 
 /-! ## §1 Evidence smoothing -/
@@ -434,3 +439,65 @@ theorem randbelow_lt (n : Nat) : ∀ rs i, randbelow n rs = some i → i < n := 
     by_cases hr : r < n
     · rw [if_pos hr] at h; cases h; exact hr
     · rw [if_neg hr] at h; exact ih i h
+
+/-! ## §12 Timing conflicts: what the deadline check and the FRET export rely on -/
+
+/-- The harness has really been absent for `D` by time `T`, and stays absent for another `N`. The
+  engine shows the alert at `T + N` when it has *believed* the absence for `D`. That is guaranteed
+  for every history exactly when the response time covers the grace period. `D` does not matter. -/
+theorem deadline_ok_iff (g D N : Nat) :
+    (∀ (obs : Nat → Prop) (T : Nat), D ≤ T →
+      (∀ u, T - D ≤ u → u ≤ T + N → ¬ obs u) →
+      (∀ s, T + N - D ≤ s → s ≤ T + N → ¬ believed g obs s)) ↔ g ≤ N := by
+  constructor
+  · intro h
+    by_cases hc : g ≤ N
+    · exact hc
+    · exfalso
+      refine h (fun u => u = 0) (D + 1) (by omega) ?_ (N + 1) (by omega) (by omega) ⟨0, by omega, by omega, rfl⟩
+      intro u hu _ h0
+      have h0' : u = 0 := h0
+      omega
+  · intro hg obs T hT habs s hs1 hs2 ⟨u, hu1, hu2, hobs⟩
+    exact habs u (by omega) (by omega) hobs
+
+/-- Shortening a duration does not change the verdict. -/
+theorem deadline_ignores_duration (g D D' N : Nat) :
+    (∀ (obs : Nat → Prop) (T : Nat), D ≤ T →
+      (∀ u, T - D ≤ u → u ≤ T + N → ¬ obs u) →
+      (∀ s, T + N - D ≤ s → s ≤ T + N → ¬ believed g obs s)) ↔
+    (∀ (obs : Nat → Prop) (T : Nat), D' ≤ T →
+      (∀ u, T - D' ≤ u → u ≤ T + N → ¬ obs u) →
+      (∀ s, T + N - D' ≤ s → s ≤ T + N → ¬ believed g obs s)) :=
+  (deadline_ok_iff g D N).trans (deadline_ok_iff g D' N).symm
+
+/-- A system that answers at each time from the inputs so far. -/
+def Causal {I O : Type} (f : (Nat → I) → Nat → O) : Prop :=
+  ∀ i j t, (∀ s, s ≤ t → i s = j s) → f i t = f j t
+
+def CausalAll {W I O : Type} (F : (W → Nat → I) → W → Nat → O) : Prop :=
+  ∀ i j t, (∀ w s, s ≤ t → i w s = j w s) → ∀ w, F i w t = F j w t
+
+/-- "For each worker": a requirement on every worker separately is realizable exactly when it is
+  realizable for one generic worker. -/
+theorem each_worker_separately {W I O : Type} (w0 : W) (req : (Nat → I) → (Nat → O) → Prop) :
+    (∃ F : (W → Nat → I) → W → Nat → O, CausalAll F ∧ ∀ i w, req (i w) (F i w)) ↔
+    (∃ f : (Nat → I) → Nat → O, Causal f ∧ ∀ i, req i (f i)) := by
+  constructor
+  · intro ⟨F, hc, hr⟩
+    exact ⟨fun i => F (fun _ => i) w0, fun i j t h => hc _ _ t (fun _ s hs => h s hs) w0,
+      fun i => hr (fun _ => i) w0⟩
+  · intro ⟨f, hc, hr⟩
+    exact ⟨fun i w => f (i w), fun i j t h w => hc _ _ t (fun s hs => h w s hs), fun i w => hr (i w)⟩
+
+/-- Two alerts that fix one severity to different values cannot both show. -/
+theorem severities_exclude {A B : Prop} {sev a b : Nat} (ha : A → sev = a) (hb : B → sev = b)
+    (hab : a ≠ b) : ¬ (A ∧ B) :=
+  fun ⟨x, y⟩ => hab ((ha x).symm.trans (hb y))
+
+/-- Rules that need and forbid the same observation never fire together, whatever their durations:
+  both conditions cover the moment `T` of firing. -/
+theorem opposite_conditions_exclude (g D₁ D₂ T : Nat) (obs : Nat → Prop)
+    (h1 : ∀ s, T - D₁ ≤ s → s ≤ T → believed g obs s) :
+    ¬ (∀ s, T - D₂ ≤ s → s ≤ T → ¬ believed g obs s) :=
+  fun h2 => h2 T (by omega) (Nat.le_refl _) (h1 T (by omega) (Nat.le_refl _))

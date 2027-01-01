@@ -6,6 +6,8 @@
 //! * `/audit`               the hash-chained audit log, verified on every view
 //! * `/catalog`             what the detectors can see (the vocabulary, named zones, cameras)
 //! * `/export/config.json`  APPROVED rules only: detector configuration + FOL, with versions and revision
+//! * `/form`, `/form/parse`  the five-field rule form: fields -> sentence, sentence -> fields
+//! * `/export/fret.json`    the approved rules as a NASA FRET project, for an offline conflict check
 //! * `/export/rules.p`      TPTP;  `/export/rules.ace` sentences;  `/export/audit.jsonl`;  `/export/attempts.jsonl`
 //! * `/v1/models`, `/v1/chat/completions`  OpenAI-compatible (models below)
 //! * `/v1/simulate`         run the alert runtime over posted detection frames
@@ -35,6 +37,7 @@ const COOKIE: &str = "iogp_session";
 pub const MODELS: &[(&str, &str)] = &[
     ("iogp-rule-compiler", "controlled-English rules -> JSON detector configuration with time-indexed FOL (TPTP)"),
     ("iogp-rule-explain", "controlled-English rules -> plain-language readback of what will raise each alert"),
+    ("iogp-rule-fret", "controlled-English rules -> NASA FRET project (FRETish requirements + variables) and timing conflicts"),
     ("iogp-rule-check", "controlled-English rules -> valid / errors with suggestions"),
 ];
 
@@ -139,6 +142,8 @@ pub fn router(w: Worker) -> Router {
         .route("/logout", post(logout))
         .route("/suggest", post(suggest_post))
         .route("/panel", post(panel_post))
+        .route("/form", post(form_post))
+        .route("/form/parse", post(form_parse))
         .route("/compile", post(compile_post))
         .route("/rules", post(rule_save))
         .route("/rules/{id}", get(rule_page))
@@ -207,9 +212,13 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
 #ac-list li b{color:var(--acc)}#ac-list li .fx{font-size:11.5px;color:#b42318}
 #ac-list li.more{color:var(--mute);font-size:12.5px;cursor:default}
 #ac-list li.head{background:#fef3f2;color:#b42318;font-size:13px;cursor:default;border-radius:6px;margin-bottom:3px}
+#rf{margin-bottom:20px}#rf .f{display:grid;grid-template-columns:118px minmax(0,1fr);gap:6px 12px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
+#rf .f:first-of-type{border-top:0}#rf .f>b{padding-top:7px;font-size:14px}#rf .line{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:6px}#rf .line:last-child{margin-bottom:0}
+#rf select,#rf input{max-width:100%}#rf input[type=number]{width:76px}#rf .x{background:#fff;color:var(--bad);border-color:#cfd4dc;padding:4px 10px}#rf .add{background:#fff;color:var(--ink);border-color:#cfd4dc}
+@media (max-width:600px){#rf .f{grid-template-columns:1fr}#rf .f>b{padding-top:0}main{padding:14px 12px 40px}header{flex-wrap:wrap;gap:6px 14px}}
 #ac-msg:not(:empty){padding:8px 10px;border-radius:7px;margin:8px 0;background:#fef3f2;color:var(--bad);border:1px solid #fecdca}
 kbd{font:11.5px ui-monospace,monospace;border:1px solid #cfd4dc;border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#fff}
-@media (max-width:900px){.grid{grid-template-columns:1fr}}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
 "#;
 
 fn layout(title: &str, user: Option<&User>, demo: bool, body: Markup) -> Markup {
@@ -266,6 +275,7 @@ fn result_html(cat: &Catalog, r: &Result<Rule, Vec<CompileError>>) -> Markup {
                 @for w in &r.warnings { div.msg.err.small { (w) } }
                 p.small.muted { "APE paraphrase: " (r.paraphrase) }
                 details open { summary { "First-order logic (TPTP) — what the detection framework evaluates" } pre { (r.fol) } }
+                details { summary { "FRETish (for an offline check in NASA FRET)" } pre { @let t = crate::fret::natural_tick(cat, std::slice::from_ref(r)); (crate::fret::fretish(cat, r, t)) "\n\n1 tick = " (t) " s" } }
                 details { summary { "Detector configuration (JSON)" } pre { (cfg) } }
                 details { summary { "APE's own FOL translation" } pre { (r.ape_tptp) } }
             }
@@ -331,17 +341,56 @@ async fn logout(AxState(w): AxState<Worker>, h: HeaderMap) -> Response {
 // ---------------------------------------------------------------- editor
 
 const EDITOR_JS: &str = include_str!("editor.js");
+const FORM_JS: &str = include_str!("form.js");
+
+/// The words the form's menus offer, all from the catalog.
+fn form_words(c: &Catalog) -> Value {
+    let rel = |signal: bool| c.relations.iter().filter(|r| (r.detector == "signal") == signal).map(|r| json!({"v": r.verb, "third": r.third})).collect::<Vec<_>>();
+    json!({
+        "agent": c.agent, "objects": c.classes.iter().map(|x| &x.noun).collect::<Vec<_>>(), "zones": c.zones.iter().map(|x| &x.noun).collect::<Vec<_>>(),
+        "named": c.zone_instances.iter().map(|x| &x.name).collect::<Vec<_>>(), "cameras": c.cameras.iter().map(|x| &x.name).collect::<Vec<_>>(),
+        "relations": rel(false), "signal_relations": rel(true), "positions": c.spatial.iter().filter(|x| x.prep != "in").map(|x| &x.prep).collect::<Vec<_>>(),
+        "records": c.signals.iter().map(|x| &x.noun).collect::<Vec<_>>(), "severities": c.severities,
+        "alerts": c.alerts.iter().map(|x| json!({"v": x.noun, "t": format!("{} \u{b7} {}", x.lsr, x.rule)})).collect::<Vec<_>>(),
+    })
+}
+
+/// Form fields → the sentence they stand for.
+async fn form_post(AxState(w): AxState<Worker>, Json(f): Json<crate::form::Form>) -> Response {
+    w.run(move |st| Json(match f.sentence(st.cat()) { Ok(s) => json!({"sentence": s, "errors": []}), Err(es) => json!({"sentence": null, "errors": es}) }).into_response()).await
+}
+
+/// A sentence → form fields, or the reason the form cannot show it.
+async fn form_parse(AxState(w): AxState<Worker>, Json(r): Json<SuggestReq>) -> Response {
+    w.run(move |st| {
+        let v = match st.comp.compile("draft", &r.text) {
+            Err(es) => json!({"form": null, "reason": format!("{}", es[0])}),
+            Ok(rule) => match crate::form::Form::from_rule(st.cat(), &rule) { Ok(f) => json!({"form": f}), Err(m) => json!({"form": null, "reason": m}) },
+        };
+        Json(v).into_response()
+    }).await
+}
+
+fn findings_html(fs: &[crate::timing::Finding]) -> Markup {
+    html! { @for f in fs { div.msg.err.small { b { (f.message) } br; (f.hint) } } }
+}
 
 fn editor(st: &mut St, user: &User, text: &str, id: &str) -> Markup {
     let cat = st.cat().clone();
     html! {
         div #ed data-id=(id) {
+            div.card #rf {
+                h2 style="margin-top:0" { "Fill in the rule" }
+                p.small.muted { "The form writes the sentence below. Edit either one." }
+                div #rf-body {}
+                div #rf-msg role="status" aria-live="polite" {}
+            }
             div.grid {
                 div.card {
                     div.ac {
                         div.ac-wrap {
                             div #ac-mirror aria-hidden="true" {}
-                            textarea #rule rows="3" spellcheck="false" autocomplete="off" autofocus
+                            textarea #rule rows="5" spellcheck="false" autocomplete="off" autofocus
                                 placeholder="Start typing — e.g. If a worker is in a height-zone …  (Tab accepts the grey suggestion, ↑↓ Enter pick a word, Ctrl+Space shows all)" { (text) }
                         }
                         ul #ac-list role="listbox" {}
@@ -362,6 +411,8 @@ fn editor(st: &mut St, user: &User, text: &str, id: &str) -> Markup {
                 }
             }
         }
+        script #rf-words type="application/json" { (PreEscaped(form_words(&cat).to_string().replace('<', "\\u003c"))) }
+        script { (PreEscaped(FORM_JS)) }
         script { (PreEscaped(EDITOR_JS)) }
     }
 }
@@ -385,9 +436,11 @@ async fn panel_post(AxState(w): AxState<Worker>, h: HeaderMap, Form(f): Form<Pan
         let r = st.comp.compile(if id.is_empty() { "draft" } else { &id }, &text);
         st.log_attempt(&user.name, "editor", &text, &r);
         let can_save = r.is_ok() && user.can(Role::Author);
+        let clashes = match &r { Ok(x) => clashes_with_live(st, x, &id), Err(_) => vec![] };
         let cat = st.cat().clone();
         frag(html! {
             (result_html(&cat, &r))
+            (findings_html(&clashes))
             @if user.can(Role::Author) {
                 form hx-post="/rules" hx-target="body" hx-swap="outerHTML" {
                     input type="hidden" name="text" value=(text);
@@ -401,6 +454,11 @@ async fn panel_post(AxState(w): AxState<Worker>, h: HeaderMap, Form(f): Form<Pan
             }
         })
     }).await
+}
+
+/// Severity clashes between a rule and the live rules it would join (not the version it replaces).
+fn clashes_with_live(st: &mut St, r: &Rule, id: &str) -> Vec<crate::timing::Finding> {
+    st.active_rules().iter().filter(|o| o.id != id).filter_map(|o| crate::timing::severity_clash(r, o)).collect()
 }
 
 #[derive(Deserialize)]
@@ -586,6 +644,10 @@ async fn review_page(AxState(w): AxState<Worker>, h: HeaderMap, Query(q): Query<
                     @if !v.intent.is_empty() { p.small { "Intent: " i { (v.intent) } } }
                     @if let Some(a) = active { p.small.muted { "replaces live v" (a.v) ": " i { (a.text) } } }
                     @match &compiled[id] { Ok(r) => { ul.readback { @for l in &r.readback { li { (l) } } } details { summary { "FOL" } pre { (r.fol) } } } Err(es) => { (errors_html(es)) } }
+                    @if let Ok(r) = &compiled[id] {
+                        @for w in &r.warnings { div.msg.err.small { (w) } }
+                        (findings_html(&live.iter().filter(|o| &o.id != id).filter_map(|o| crate::timing::severity_clash(r, o)).collect::<Vec<_>>()))
+                    }
                     @if let Some(a) = analysis.get(id) { (a) }
                     (actions(id, active.as_ref(), v, &user))
                 }
@@ -688,6 +750,7 @@ async fn export(AxState(w): AxState<Worker>, Path(file): Path<String>) -> Respon
             }
             "rules.p" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("% deployed revision {}\n{}", st.store.revision(), config::ruleset_tptp(st.cat(), &rules))).into_response(),
             "rules.lp" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("% deployed revision {}\n{}", st.store.revision(), crate::asp::ruleset_lp(&rules))).into_response(),
+            "fret.json" => ([(header::CONTENT_TYPE, "application/json")], serde_json::to_string_pretty(&crate::fret::project_json(st.cat(), &rules, &Default::default())).unwrap()).into_response(),
             "rules.ace" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], st.store.active().iter().map(|(r, v)| format!("{}: {}\n", r.id, v.text)).collect::<String>()).into_response(),
             "audit.jsonl" => ([(header::CONTENT_TYPE, "application/x-ndjson")], st.store.audit_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()).into_response(),
             "attempts.jsonl" => ([(header::CONTENT_TYPE, "application/x-ndjson")], st.attempts.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()).into_response(),
@@ -722,6 +785,13 @@ pub fn chat_answer(st: &mut St, model: &str, text: &str) -> String {
             let mut v = config::ruleset_json(st.cat(), &ok);
             v["errors"] = json!(results.iter().filter_map(|(id, s, r)| r.as_ref().err().map(|es| json!({"id": id, "text": s, "errors": es}))).collect::<Vec<_>>());
             v["tptp"] = json!(config::ruleset_tptp(st.cat(), &ok));
+            serde_json::to_string_pretty(&v).unwrap()
+        }
+        "iogp-rule-fret" => {
+            let ok: Vec<Rule> = results.iter().filter_map(|r| r.2.as_ref().ok().cloned()).collect();
+            let mut v = crate::fret::project_json(st.cat(), &ok, &Default::default());
+            v["conflicts"] = json!(crate::timing::check(&st.cat().defaults, &ok));
+            v["errors"] = json!(results.iter().filter_map(|(id, s, r)| r.as_ref().err().map(|es| json!({"id": id, "text": s, "errors": es}))).collect::<Vec<_>>());
             serde_json::to_string_pretty(&v).unwrap()
         }
         "iogp-rule-explain" => results.iter().map(|(id, s, r)| match r {
@@ -824,6 +894,12 @@ async fn analysis_page(AxState(w): AxState<Worker>, h: HeaderMap) -> Response {
             h1 { "Analysis of the live rule set" }
             p.muted { "Computed offline with clingo (answer set programming) over the approved rules; inference never runs a solver. "
                 "Download the rules as a clingo program: " a href="/export/rules.lp" { "rules.lp" } "." }
+            div.card style="margin-bottom:20px" {
+                h2 style="margin-top:0" { "Timing and severity conflicts" }
+                @let fs = crate::timing::check(&cat.defaults, &live);
+                @if fs.is_empty() { p.muted { "None found." } } @else { (findings_html(&fs)) }
+                p.small.muted { "To check again with NASA's FRET, download " a href="/export/fret.json" { "fret.json" } " and run " code { "tools/fret-check.js" } " or import it in FRET." }
+            }
             @match &rv {
                 Err(e) => { div.msg.err { (e) } }
                 Ok(rv) => {

@@ -22,7 +22,12 @@ pub struct Alert { pub noun: String, pub lsr: u8, pub rule: String }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Unit { pub noun: String, pub plural: String, pub seconds: f64 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Defaults { pub grace_seconds: f64, pub cooldown_seconds: f64 }
+pub struct Defaults {
+    pub grace_seconds: f64, pub cooldown_seconds: f64,
+    /// longest time between two analysed frames of one camera (used only by the deadline check)
+    #[serde(default = "default_frame_seconds")] pub frame_seconds: f64,
+}
+fn default_frame_seconds() -> f64 { 0.1 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Template { pub lsr: u8, pub text: String }
 /// A camera of the site, named as an ACE proper name (e.g. `CAM-03`); rules can scope a zone to it:

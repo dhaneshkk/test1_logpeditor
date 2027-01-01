@@ -34,6 +34,51 @@ plain-language readback that the safety officer signs off:
 | **Compiler** (`src/compile.rs`) | DRS → checked rule. It enforces the policy: one `If … then`; only the agent raises; a negated visual condition needs a duration (positive-evidence policy); the alert subject must be bound. It emits time-indexed TPTP FOL with `within(S,T,D)`. APE errors become end-user messages ("'workr' is not a word VisionGuard knows — did you mean: worker?"). |
 | **Runtime** (`src/runtime.rs`) | The reference evaluator, after yappu-fsm. **Evidence smoothing:** a detected fact stays believed for *grace* seconds after it was last seen. Durations are then evaluated exactly over believed facts. An **AlertMachine** (IDLE → ACTIVE → COOLING) raises each (rule, subject) alert once, with a proof. `Engine::yappu_compatible()` reproduces yappu-fsm's timer semantics. |
 
+## The rule form
+
+Above the sentence box is a form with the five fields of NASA's [FRET](https://github.com/NASA-SW-VnV/fret), under a "for each" line:
+
+| Field | Example |
+|---|---|
+| **For each** | each *worker* in a *height-zone*, on *CAM-03*, for at least 5 seconds |
+| **Scope** | only while / except while *the zone* has a *permit* |
+| **Condition** | the worker *does not wear* a *harness* for at least 3 seconds |
+| **Component** | VisionGuard |
+| **Timing** | respond within 2 seconds |
+| **Response** | raise a *critical* *Working at Height* alert |
+
+The form writes the sentence; APE, the compiler and the approver work on the sentence as before. Templates and saved
+rules open in the form. Rules it cannot show (counts such as "at least 3 workers", alerts about a scene) stay in the
+sentence box, with the reason. Code: `src/form.rs` (fields ↔ sentence), `src/form.js`; API: `POST /form`, `POST /form/parse`.
+
+**Response time.** `… for the worker within 2 seconds` is new in the language. It is a requirement on the engine, not a
+condition: the engine still raises at the first frame it can, and the editor warns when it could be later than asked. The
+bound is `grace_seconds` if anything must be absent, plus `frame_seconds` (catalog, default 0.1) if anything is timed.
+`config.json` carries it as `alert.respond_within_seconds`.
+
+## Timing and severity conflicts
+
+```bash
+iogp timing --file rules.ace          # built-in check, immediate; exit 4 on a conflict
+iogp fret --file rules.ace > fret.json
+node tools/fret-check.js --fret ~/fret/fret-electron fret.json --out for-fret-gui.json
+```
+
+* **Deadline**: the engine cannot always respond as fast as the rule asks.
+* **Severity**: two rules for the same Life-Saving Rule and kind of object ask for different severities and can hold together.
+  If one is meant to escalate the other, ignore it, or export with `--allow-escalation`.
+
+The built-in check also runs in the editor, the review queue and `/analysis`. `tools/fret-check.js` repeats it with FRET's own
+parser and realizability checker on a temporary database. It needs FRET 3.0 with `npm run build-cli`, and
+[JKind](https://github.com/andrewkatis/jkind-1/releases/latest) or Kind 2, plus Z3, on the PATH.
+`tools/fret_agreement.py` compares the two on random rule sets.
+
+What the export leaves out:
+* It describes one generic object of each kind and one zone of each type, because FRET has no "for each". Lean §12 proves that is enough for per-worker rules.
+* Durations are shortened so that the solver finishes; this does not change the verdict (Lean §12). `--exact` keeps them, for reading or simulating in FRET.
+* Permits are part of the condition, not a FRET scope: FRET restarts `persisted` when a scope begins, the engine's timers do not.
+* A second alert during the cooldown (3 s) is merged into the first one. Neither check reports that.
+
 ## Auto-suggestion while typing
 
 The editor is a single text box that suggests as you type:
@@ -145,6 +190,7 @@ iogp --catalog my_site.json serve                              # your own detect
 | `iogp-rule-compiler` | JSON: rule-set config + `tptp` + `errors` (with hints) |
 | `iogp-rule-explain` | plain-language readback, or why a sentence is not a valid rule |
 | `iogp-rule-check` | valid / invalid per sentence |
+| `iogp-rule-fret` | JSON: FRET project + `conflicts` + `errors` |
 
 `GET /v1/models` lists the models. `stream: true` is supported.
 
@@ -152,7 +198,7 @@ iogp --catalog my_site.json serve                              # your own detect
 
 ## Guarantees and measurements
 
-* **Lean 4** (`formal/IogpAlerts.lean`, core only, 35 theorems, checked with Lean 4.15 and 4.25):
+* **Lean 4** (`formal/IogpAlerts.lean`, core only, 40 theorems, checked with Lean 4.25):
   * evidence smoothing: observation ⇒ belief; grace 0 is exact; monotone in grace; no evidence ⇒ no belief
   * **negated durations are exact**: "not believed throughout [T−D, T]" ⇔ "not observed throughout [T−D−g, T]". So a single missed frame never fires a "does not wear" rule, and a real absence is never reported late.
   * positive durations bridge gaps ≤ grace
@@ -162,11 +208,13 @@ iogp --catalog my_site.json serve                              # your own detect
     * no re-raise within the cooldown
   * the inner-scope FOL (∀S ∃H) is strictly weaker than the outer scope, so it tolerates tracker-ID switches
   * MCC identities
+  * **timing conflicts** (§12): an absence rule can be answered within N exactly when N covers the grace period, whatever its duration; a per-worker requirement is realizable exactly when it is for one generic worker
   * **audit log**: with injective hashing, the head hash commits to the whole history, so any edit, removal or reordering is detected
   * **four-eyes**: every approved, and therefore exported, version was approved by someone other than its author; every workflow step preserves this
   * **exceptions and scoping only suppress alerts**: "unless E" ≡ "and not E"; more exceptions mean fewer alerts; narrower candidate zones mean fewer bindings
   * **parity reference RNG** (`src/yappu_ref.rs`): the port of Python's `random()` stays below 1 and its rejection-sampled `choice` index is always in range
 * **MCC**:
+  * `iogp timing` against NASA FRET 3.0 with JKind, on the 9 templates and 24 random rule sets (`tools/fret_agreement.py --sets 24`): 15 conflicts and 10 conflict-free sets, all agreed: 1.0
   * acceptance set (14 valid / 16 invalid sentences, including scoping and exceptions): 1.0
   * replay of the synthetic sample site (2 cameras, 3 labelled incidents): 3/3 caught, 0 false alarms, median latency 3.6 s, frame MCC 0.90
   * parity against yappu-fsm's own EventEngine (1800 frames, 3 rules; reference frames from `iogp_eval yappu-ref`, a Rust port of yappu's engine that reproduces the Python output byte for byte): 0.9998; the one differing frame is a float-rounding artefact in yappu (`2.9999999999999996 < 3`)
@@ -196,6 +244,8 @@ src/store.rs              versions, workflow, audit, users src/ingest.rs        
 iogp-runtime/             inference crate: fast + reference engines, config loader, C ABI, differential tests
 src/web.rs                UI + OpenAI-compatible API      src/bin/iogp.rs, iogp_eval.rs
 src/suggest.rs            auto-suggestion engine          src/editor.js         auto-suggest text box
+src/form.rs, form.js      five-field form                 src/timing.rs         deadline and severity conflicts
+src/fret.rs               FRET export                     tools/fret-check.js   run FRET on the export
 src/asp.rs                rules -> clingo program; review (example scenes, dead rules, implications, coverage)
 src/yappu_ref.rs          yappu-fsm engine port (parity)  formal/IogpAlerts.lean
 src/sample_site.rs        synthetic raw site log + labels (iogp_eval sample-site)
