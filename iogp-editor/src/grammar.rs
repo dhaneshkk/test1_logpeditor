@@ -72,7 +72,11 @@ pub fn grammar_json(cat: &Catalog) -> Value {
         r.push(rule(vec![n("opt_dur", &[]), t("for"), t(q), t("1"), p("unit_sg", &[])]));
     }
     // consequent
-    r.push(rule(vec![n("cons", &[]), t(&cat.agent), t("raises"), t("a"), p("severity", &[]), p("alert", &[]), n("opt_for", &[]), n("opt_unless", &[])]));
+    r.push(rule(vec![n("cons", &[]), t(&cat.agent), t("raises"), t("a"), p("severity", &[]), p("alert", &[]), n("opt_for", &[]), n("opt_within", &[]), n("opt_unless", &[])]));
+    // response deadline: "... within 2 seconds"
+    r.push(rule(vec![n("opt_within", &[])]));
+    r.push(rule(vec![n("opt_within", &[]), t("within"), p("num", &[]), p("unit_pl", &[])]));
+    r.push(rule(vec![n("opt_within", &[]), t("within"), t("1"), p("unit_sg", &[])]));
     // exceptions: "unless the restricted-area has a permit [or the worker has a permit]"
     r.push(rule(vec![n("opt_unless", &[])]));
     r.push(rule(vec![n("opt_unless", &[]), t("unless"), n("excs", &[])]));

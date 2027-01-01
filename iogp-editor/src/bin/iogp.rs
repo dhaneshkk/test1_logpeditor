@@ -26,6 +26,19 @@ enum Cmd {
     /// Review a rule set with clingo: example scene per rule, rules that can never fire, rules
     /// implied by other rules, Life-Saving Rules and named zones with no rule
     Review { #[arg(long)] file: PathBuf, #[arg(long)] json: bool },
+    /// Check a rule set for timing and severity conflicts (exit 4 if there are any)
+    Timing { #[arg(long)] file: PathBuf },
+    /// Write the rules as a NASA FRET project, for an offline realizability check (tools/fret-check.js)
+    Fret {
+        #[arg(long)] file: PathBuf,
+        /// keep the real durations (to read or simulate the rules in FRET; too slow for the conflict check)
+        #[arg(long)] exact: bool,
+        /// with --exact: FRET time step in seconds; default: the largest step that divides every duration
+        #[arg(long, requires = "exact")] tick: Option<f64>,
+        /// two severities for the same situation are an escalation, not a conflict
+        #[arg(long)] allow_escalation: bool,
+        #[arg(long, default_value = "VisionGuard360")] project: String,
+    },
     /// Show what APE makes of a sentence (DRS, paraphrase, messages) — for debugging the language
     Drs { sentence: String },
     /// Serve the editor UI and the OpenAI-compatible endpoint
@@ -76,6 +89,21 @@ async fn main() -> anyhow::Result<()> {
             let rules = compile_all(&mut c, &std::fs::read_to_string(file)?)?;
             let rv = iogp_editor::asp::review(&cat, &rules).map_err(|e| anyhow::anyhow!(e))?;
             if json { println!("{}", serde_json::to_string_pretty(&rv)?); } else { print_review(&rv); }
+        }
+        Cmd::Timing { file } => {
+            let mut c = Compiler::new(cat.clone(), ape_rs::Ape::new(&cli.prolog_dir)?);
+            let rules = compile_all(&mut c, &std::fs::read_to_string(file)?)?;
+            let fs = iogp_editor::timing::check(&cat.defaults, &rules);
+            for f in &fs { println!("{}\n    {}", f.message, f.hint); }
+            if !fs.is_empty() { std::process::exit(4); }
+            println!("no timing or severity conflicts in {} rules", rules.len());
+        }
+        Cmd::Fret { file, exact, tick, allow_escalation, project } => {
+            if tick.is_some_and(|t| !(t.is_finite() && t > 0.0)) { anyhow::bail!("--tick must be more than 0"); }
+            let mut c = Compiler::new(cat.clone(), ape_rs::Ape::new(&cli.prolog_dir)?);
+            let rules = compile_all(&mut c, &std::fs::read_to_string(file)?)?;
+            let o = iogp_editor::fret::Options { exact, tick, allow_escalation, project };
+            println!("{}", serde_json::to_string_pretty(&iogp_editor::fret::project_json(&cat, &rules, &o))?);
         }
         Cmd::Drs { sentence } => {
             let mut c = Compiler::new(cat.clone(), ape_rs::Ape::new(&cli.prolog_dir)?);

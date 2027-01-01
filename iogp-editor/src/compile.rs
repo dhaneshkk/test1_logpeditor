@@ -370,7 +370,7 @@ pub fn compile(cat: &Catalog, id: &str, text: &str, drs_text: &str, paraphrase: 
     entities.sort_by_key(|e| match e.scope { Scope::Outer => 0, Scope::Inner => 1, Scope::Negated => 2 });
     let conditions: Vec<Cond> = conds.into_iter().map(|mut c| { c.subject = names[&c.subject].clone(); c.object = names[&c.object].clone(); c }).collect();
     let (anoun, lsr, rname) = alert.unwrap();
-    let alert = AlertSpec { noun: anoun, lsr, rule: rname, severity, subject: subject.map(|s| names[&s].clone()) };
+    let alert = AlertSpec { noun: anoun, lsr, rule: rname, severity, subject: subject.map(|s| names[&s].clone()), respond_within: None };
     let mut rule = Rule { id: id.into(), text: text.into(), paraphrase: paraphrase.trim().into(), readback: vec![], alert, entities, conditions,
         warnings: cx.warnings, fol: String::new(), ape_tptp: ape_tptp.trim().into() };
     rule.readback = readback(cat, &rule);
@@ -384,7 +384,7 @@ fn gerund(v: &str) -> String {
     match v { "wear" => "wearing".into(), "carry" => "carrying".into(), "hold" => "holding".into(), "use" => "using".into(), "drive" => "driving".into(),
         "have" => "having".into(), v if v.ends_with('e') => format!("{}ing", &v[..v.len() - 1]), v => format!("{v}ing") }
 }
-fn secs(s: f64) -> String {
+pub(crate) fn secs(s: f64) -> String {
     if s >= 60.0 && (s / 60.0).fract() == 0.0 { let m = s / 60.0; format!("{} minute{}", m, if m == 1.0 { "" } else { "s" }) }
     else { format!("{} second{}", s, if s == 1.0 { "" } else { "s" }) }
 }
@@ -402,7 +402,8 @@ pub fn readback(cat: &Catalog, r: &Rule) -> Vec<String> {
     let mut out = vec![];
     let sev = r.alert.severity.as_deref().map(|s| format!("{s} ")).unwrap_or_default();
     let who = r.alert.subject.as_deref().map(|s| format!(" about {}", the(s))).unwrap_or_default();
-    out.push(format!("{} raises a {sev}{} alert (IOGP Life-Saving Rule {}){who} when:", cat.agent, r.alert.rule, r.alert.lsr));
+    let by = r.alert.respond_within.map(|d| format!(" within {}", secs(d))).unwrap_or_default();
+    out.push(format!("{} raises a {sev}{} alert (IOGP Life-Saving Rule {}){who}{by} when:", cat.agent, r.alert.rule, r.alert.lsr));
     for c in &r.conditions {
         let s = ent[c.subject.as_str()];
         let subj = match s.min_count { Some(k) => format!("at least {k} {}", cat.classes.iter().find(|x| x.noun == s.noun).map(|x| x.plural.clone()).unwrap_or(format!("{}s", s.noun))), None => the(&c.subject) };

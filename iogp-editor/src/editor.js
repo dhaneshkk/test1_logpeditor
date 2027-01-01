@@ -98,7 +98,7 @@
         (text.trim() ? '<kbd>Tab</kbd> accept · <kbd>↑</kbd><kbd>↓</kbd> <kbd>Enter</kbd> pick · <kbd>Ctrl</kbd>+<kbd>Space</kbd> all words' : '');
       if (sug.error) open = true;
       paintMirror(); renderList(); renderMenus();
-      if (sug.complete) panel(text); else if (lastPanel !== null) { result.innerHTML = ''; lastPanel = null; }
+      if (sug.complete) { panel(text); document.dispatchEvent(new CustomEvent('rule-text', { detail: text })); } else if (lastPanel !== null) { result.innerHTML = ''; lastPanel = null; }
       if (pendingTab && text === box.value && sug.options.length) { pendingTab = false; insert(sug.options[0].w, !sug.error && (sug.confident || sug.partial !== '')); }
       pendingTab = false;
     }, delay === undefined ? 90 : delay);
@@ -115,6 +115,8 @@
     if (window.htmx) htmx.process(result);
   }
 
+  // the form writes sentences here; `rule-text` tells the form about sentences written elsewhere
+  window.iogpSetRule = t => { box.value = t; open = false; update(0); };
   box.addEventListener('input', () => { open = true; paintMirror(); update(); });
   box.addEventListener('scroll', () => { mirror.scrollTop = box.scrollTop; });
   box.addEventListener('click', () => paintMirror());

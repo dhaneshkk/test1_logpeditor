@@ -87,7 +87,12 @@ pub struct Cond {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AlertSpec { pub noun: String, pub lsr: u8, pub rule: String, pub severity: Option<String>, pub subject: Option<String> }
+pub struct AlertSpec {
+    pub noun: String, pub lsr: u8, pub rule: String, pub severity: Option<String>, pub subject: Option<String>,
+    /// "... within N seconds": the response deadline the author asked for. The engine does not act on
+    /// it (it always raises at the first frame it can); the editor checks that the engine can meet it.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub respond_within: Option<f64>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
@@ -135,6 +140,7 @@ pub fn load_config(json: &str) -> Result<RuleSet, ConfigError> {
                 rule: s(&r["lsr"]["name"]).unwrap_or_default(),
                 severity: s(&r["alert"]["severity"]),
                 subject: s(&r["alert"]["subject"]),
+                respond_within: r["alert"]["respond_within_seconds"].as_f64(),
             },
             entities: serde_json::from_value(r["entities"].clone()).map_err(|e| ConfigError(format!("{}: {e}", err("entities"))))?,
             conditions: serde_json::from_value(r["conditions"].clone()).map_err(|e| ConfigError(format!("{}: {e}", err("conditions"))))?,

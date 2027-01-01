@@ -11,12 +11,15 @@ pub mod catalog;
 pub mod compile;
 pub mod config;
 pub mod drs;
+pub mod form;
+pub mod fret;
 pub mod grammar;
 pub mod ingest;
 pub mod runtime;
 pub mod sample_site;
 pub mod store;
 pub mod suggest;
+pub mod timing;
 pub mod web;
 pub mod yappu_ref;
 
@@ -85,12 +88,28 @@ impl Compiler {
         Some(CompileError { message: value.clone(), hint: repair.clone() })
     }
 
+    /// "... raises a ... alert for the worker within 2 seconds [unless ...]." → (the sentence without
+    /// the deadline, the deadline in seconds). The deadline is a requirement on the response, not a
+    /// condition, so APE never sees it; `timing` checks whether the engine can meet it.
+    pub fn split_deadline(&self, text: &str) -> (String, Option<f64>, Vec<CompileError>) {
+        let re = regex::Regex::new(r"(?is)^(.*\bthen\b.*?)\s+within\s+(\S+)\s+([a-z]+)(\s+unless\s.*|\s*\.?\s*)$").unwrap();
+        let Some(c) = re.captures(text) else { return (text.to_string(), None, vec![]) };
+        let unit = self.cat.units.iter().find(|u| u.noun == c[3] || u.plural == c[3]);
+        let (Ok(n), Some(u)) = (c[2].parse::<f64>(), unit) else {
+            return (text.to_string(), None, vec![CompileError { message: format!("'within {} {}' is not a response time", &c[2], &c[3]), hint: "write e.g. '... for the worker within 2 seconds'".into() }]);
+        };
+        if !(n.is_finite() && n > 0.0) { return (text.to_string(), None, vec![CompileError { message: "a response time must be more than zero".into(), hint: "write e.g. 'within 2 seconds'".into() }]); }
+        (format!("{}{}", &c[1], &c[4]), Some(n * u.seconds), vec![])
+    }
+
     /// "If C then VisionGuard raises ... unless X has a Y [or Z has a W]." → plain ACE
     /// "If C and X does not have a Y [and Z does not have a W] then VisionGuard raises ...".
     /// APE stays the authority on meaning: it parses the rewritten sentence. Only records
     /// (catalog signals) can be exceptions; a visual exception would need the positive-evidence
     /// policy turned inside out, so it is refused with a suggestion.
     pub fn prepare(&self, text: &str) -> (String, Vec<compile::Exception>, Vec<CompileError>) {
+        let (text, _, derrs) = self.split_deadline(text);
+        if !derrs.is_empty() { return (text, vec![], derrs); }
         let t = text.trim();
         let re = regex::Regex::new(r"(?i)^(.*?)\s+unless\s+(.+?)\s*\.?\s*$").unwrap();
         let Some(c) = re.captures(t) else { return (t.to_string(), vec![], vec![]) };
@@ -144,6 +163,9 @@ impl Compiler {
         }
         let ap: String = out.messages.iter().filter(|m| m.0 == "warning").map(|m| m.1.clone()).collect::<Vec<_>>().join("; ");
         let mut r = compile::compile(&self.cat, id, text, &out.drs, &out.paraphrase, &out.tptp, &exceptions)?;
+        r.alert.respond_within = self.split_deadline(text).1;
+        if r.alert.respond_within.is_some() { r.readback = compile::readback(&self.cat, &r); }
+        if let Some(f) = timing::deadline(&self.cat.defaults, &r) { r.warnings.push(format!("{} — {}", f.message, f.hint)); }
         if !ap.is_empty() { r.warnings.push(format!("APE: {ap}")); }
         Ok(r)
     }

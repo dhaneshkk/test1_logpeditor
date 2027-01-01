@@ -12,11 +12,11 @@ then VisionGuard raises a critical working-at-height-alert for the worker.
 |---|---|
 | [`ape-rs/`](ape-rs) | The Attempto Parsing Engine (APE) running on Scryer Prolog (the fork at `dhaneshkk/scryer-prolog`, branch `fix/ape-rs-findings`) |
 | [`acewiki-rs/`](acewiki-rs) | AceWiki in Rust on ape-rs; provides the chart parser used for predictive editing |
-| [`iogp-editor/`](iogp-editor) | The rule editor: predictive editor with auto-suggestion, APE-checked compiler to FOL/JSON, approval workflow with four-eyes sign-off and a hash-chained audit log, clingo-based rule review, real-site replay, OpenAI-compatible `/v1/chat/completions` |
+| [`iogp-editor/`](iogp-editor) | The rule editor: predictive editor with auto-suggestion, a five-field rule form (after NASA FRET) with "for each worker in zone X", APE-checked compiler to FOL/JSON, approval workflow with four-eyes sign-off and a hash-chained audit log, clingo-based rule review, timing-conflict check with FRET export, real-site replay, OpenAI-compatible `/v1/chat/completions` |
 | [`iogp-editor/iogp-runtime/`](iogp-editor/iogp-runtime) | **The inference library** the detection pipeline links: loads `config.json`, evaluates frames (2–40 µs per frame), Rust API and C ABI, depends only on serde |
 | [`notebooks/`](notebooks) | A single-cell Colab notebook that builds and verifies everything: tests, MCC, Lean proofs, editor and API checks, clingo review, runtime benchmark |
 
-Formal guarantees are in `iogp-editor/formal/IogpAlerts.lean` (35 theorems, Lean 4.15/4.25).
+Formal guarantees are in `iogp-editor/formal/IogpAlerts.lean` (Lean 4 core, no Mathlib).
 Each crate's README has the details.
 
 ## Requirements
